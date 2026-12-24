@@ -17,12 +17,15 @@ SMOOTHING_ALPHA = 0.5  # 0-1: lower is steadier but slower to follow, 1 disables
 PROCESS_EVERY_N_FRAMES = 3
 PINCH_START = 0.25  # Fingertip gap that starts a pinch, as a fraction of palm length
 PINCH_END = 0.35  # Larger gap that ends it, so a pinch does not flicker on and off
+PINCH_BEND = 0.2  # How much more a pinching finger must be bent than the fingers next to it, see stretch()
+CLEAR_BEND = 0.5  # With this difference a pinch counts at once
+PINCH_SECONDS = 0.08  # A less clear one must last this long, because a closing hand looks like it for a moment
 DOUBLE_CLICK_SECONDS = 0.5  # Max time between two pinches for a double click
 MAX_MISSED_DETECTIONS = 3  # Detections without a hand before a drag is released
 SCROLL_AMOUNT = 100  # Increase this value to scroll faster
 SCROLL_THUMB_OFFSET = 0.25  # How far the thumb must be above or below the wrist to scroll, in palm lengths
 THUMB_OUT = 0.5  # How far the thumb must stick out from the index knuckle to scroll, in palm lengths
-CURLED = 1.1  # A fingertip closer to the wrist than this multiple of its knuckle's distance is curled in
+CURLED = 1.1  # A finger that stretches less than this is curled in, see stretch()
 
 # MediaPipe hand landmark ids
 WRIST, THUMB_TIP, INDEX_BASE, INDEX_TIP, MIDDLE_BASE, MIDDLE_TIP, RING_TIP, PINKY_TIP = 0, 4, 5, 8, 9, 12, 16, 20
@@ -90,10 +93,13 @@ def move_cursor(index_coords, plocx, plocy, screen_width, screen_height):
     pyautogui.moveTo(clocx, clocy)
     return clocx, clocy
 
-def is_curled(coords, tip):
-    """Whether a finger is folded into the palm, whichever way the hand is turned."""
-    knuckle = tip - 3
-    return math.dist(coords[tip], coords[WRIST]) < math.dist(coords[knuckle], coords[WRIST]) * CURLED
+def stretch(coords, tip):
+    """How far a finger reaches from the wrist, compared with its knuckle.
+
+    About 1.8 for a straight finger and below 1 for a folded one, whichever way the hand is turned.
+    """
+    knuckle = math.dist(coords[tip - 3], coords[WRIST])
+    return math.dist(coords[tip], coords[WRIST]) / max(knuckle, 1)
 
 def find_pinched_finger(coords, current):
     """Return the fingertip id the thumb is pinching, or None.
@@ -111,34 +117,48 @@ def find_pinched_finger(coords, current):
     # Keep the current pinch until it is released, even if another finger gets close
     if current is not None and gap(current) < PINCH_END:
         return current
-    # A thumb resting on folded fingers is not a pinch
-    fingers = [tip for tip in (INDEX_TIP, MIDDLE_TIP, RING_TIP) if not is_curled(coords, tip)]
+    # When the whole hand closes, or the thumb rests on folded fingers, all fingers bend and it is not a pinch
+    fingers = [tip for tip in (INDEX_TIP, MIDDLE_TIP, RING_TIP) if extra_bend(coords, tip) > PINCH_BEND]
     nearest = min(fingers, key=gap, default=None)
     return nearest if nearest is not None and gap(nearest) < PINCH_START else None
+
+def extra_bend(coords, tip):
+    """How much more a finger is bent than the fingers next to it, leaving out the thumb."""
+    neighbours = [other for other in (tip - 4, tip + 4) if other >= INDEX_TIP]
+    return min(stretch(coords, other) for other in neighbours) - stretch(coords, tip)
 
 class GestureController:
     """Turns pinches into mouse actions, acting once when a pinch starts or ends."""
 
     def __init__(self):
-        self.pinched = None
+        self.pinched = None  # The pinch that counts now
+        self.seen = None  # The pinch in the latest picture, which may be too short to count yet
+        self.seen_since = None
         self.last_click_time = None
         self.missed_detections = 0
 
     def update(self, coords):
+        now = time.monotonic()
         self.missed_detections = 0
-        pinched = find_pinched_finger(coords, self.pinched)
-        if pinched != self.pinched:
+        seen = find_pinched_finger(coords, self.pinched)
+        if seen != self.seen:
+            self.seen, self.seen_since = seen, now
+        if seen != self.pinched:
             self.release()
-            self.pinched = pinched
-            if pinched == INDEX_TIP:
-                self.left_click()
-            elif pinched == MIDDLE_TIP:
-                pyautogui.rightClick()
-            elif pinched == RING_TIP:
-                pyautogui.mouseDown()
+            if seen is not None and (extra_bend(coords, seen) > CLEAR_BEND or now - self.seen_since >= PINCH_SECONDS):
+                self.pinch(seen)
 
-        if self.pinched is None:
+        if seen is None:
             scroll(coords)
+
+    def pinch(self, finger):
+        self.pinched = finger
+        if finger == INDEX_TIP:
+            self.left_click()
+        elif finger == MIDDLE_TIP:
+            pyautogui.rightClick()
+        elif finger == RING_TIP:
+            pyautogui.mouseDown()
 
     def left_click(self):
         now = time.monotonic()
@@ -164,7 +184,7 @@ class GestureController:
 def scroll(coords):
     palm_length = math.dist(coords[WRIST], coords[MIDDLE_BASE])
     thumb_out = math.dist(coords[THUMB_TIP], coords[INDEX_BASE]) > palm_length * THUMB_OUT
-    fist = all(is_curled(coords, tip) for tip in (INDEX_TIP, MIDDLE_TIP, RING_TIP, PINKY_TIP))
+    fist = all(stretch(coords, tip) < CURLED for tip in (INDEX_TIP, MIDDLE_TIP, RING_TIP, PINKY_TIP))
 
     if fist and thumb_out:  # Only thumb is extended
         thumb_height = coords[WRIST][1] - coords[THUMB_TIP][1]
