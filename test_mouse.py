@@ -1,4 +1,5 @@
 """Tests for mouse.py. They need no camera and do not touch the real mouse. Run them with: python -m unittest"""
+import importlib
 import pathlib
 import sys
 import types
@@ -130,6 +131,40 @@ class PinchTest(GestureTest):
         for _ in range(5):
             self.gestures.hand_missing()
         self.assertEqual(self.buttons(), ["mouseDown", "mouseUp"])
+
+
+class ScrollTest(GestureTest):
+    def fist_with_thumb_at(self, x, y):
+        """An upright fist of palm length 100 with its wrist at (300, 400)."""
+        coords = {i: (300, 300) for i in range(21)}
+        coords[mouse.WRIST] = (300, 400)
+        for tip in (mouse.INDEX_TIP, mouse.MIDDLE_TIP, mouse.RING_TIP, mouse.PINKY_TIP):
+            coords[tip] = (300, 320)
+        coords[mouse.THUMB_TIP] = (x, y)
+        return coords
+
+    def scrolled(self):
+        return [args[0] for name, args, _ in fake_mouse.actions if name == "scroll"]
+
+    def test_thumb_direction_scrolls(self):
+        self.show(self.fist_with_thumb_at(240, 230))
+        self.assertGreater(self.scrolled()[0], 0)
+        fake_mouse.actions.clear()
+        self.show(self.fist_with_thumb_at(240, 470))
+        self.assertLess(self.scrolled()[0], 0)
+
+    def test_a_plain_fist_does_not_scroll(self):
+        for shape in ("fist", "thumb_beside_fist"):
+            for person in PEOPLE:
+                self.show(REAL_HANDS[shape, person], 1)
+                self.assertEqual(self.scrolled(), [], (shape, person))
+
+    def test_a_step_is_small_on_every_system(self):
+        # PyAutoGUI's own units: 1/120 wheel click, lines, wheel clicks
+        for platform, most in (("win32", 120), ("darwin", 3), ("linux", 1)):
+            with mock.patch.object(sys, "platform", platform):
+                self.assertLessEqual(importlib.reload(mouse).SCROLL_AMOUNT, most)
+        importlib.reload(mouse)
 
 
 if __name__ == "__main__":

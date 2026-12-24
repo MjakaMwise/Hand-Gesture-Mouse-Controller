@@ -1,4 +1,5 @@
 import math
+import sys
 import time
 
 import cv2
@@ -22,10 +23,12 @@ CLEAR_BEND = 0.5  # With this difference a pinch counts at once
 PINCH_SECONDS = 0.08  # A less clear one must last this long, because a closing hand looks like it for a moment
 DOUBLE_CLICK_SECONDS = 0.5  # Max time between two pinches for a double click
 MAX_MISSED_DETECTIONS = 3  # Detections without a hand before a drag is released
-SCROLL_AMOUNT = 100  # Increase this value to scroll faster
+# One scroll step, about ten of them a second. PyAutoGUI counts in 1/120 of a wheel click on Windows,
+# in lines on a Mac and in whole wheel clicks on Linux. Increase the value to scroll faster.
+SCROLL_AMOUNT = {"win32": 100, "darwin": 3}.get(sys.platform, 1)
 SCROLL_THUMB_OFFSET = 0.25  # How far the thumb must be above or below the wrist to scroll, in palm lengths
-THUMB_OUT = 0.5  # How far the thumb must stick out from the index knuckle to scroll, in palm lengths
-CURLED = 1.1  # A finger that stretches less than this is curled in, see stretch()
+THUMB_OUT = 0.6  # How far the thumb must stick out from the index knuckle to scroll, in palm lengths
+CURLED = 1.2  # A finger that stretches less than this is curled in, see stretch()
 
 # MediaPipe hand landmark ids
 WRIST, THUMB_TIP, INDEX_BASE, INDEX_TIP, MIDDLE_BASE, MIDDLE_TIP, RING_TIP, PINKY_TIP = 0, 4, 5, 8, 9, 12, 16, 20
