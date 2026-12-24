@@ -20,9 +20,12 @@ PINCH_END = 0.35  # Larger gap that ends it, so a pinch does not flicker on and 
 DOUBLE_CLICK_SECONDS = 0.5  # Max time between two pinches for a double click
 MAX_MISSED_DETECTIONS = 3  # Detections without a hand before a drag is released
 SCROLL_AMOUNT = 100  # Increase this value to scroll faster
+SCROLL_THUMB_OFFSET = 0.25  # How far the thumb must be above or below the wrist to scroll, in palm lengths
+THUMB_OUT = 0.5  # How far the thumb must stick out from the index knuckle to scroll, in palm lengths
+CURLED = 1.1  # A fingertip closer to the wrist than this multiple of its knuckle's distance is curled in
 
 # MediaPipe hand landmark ids
-WRIST, THUMB_TIP, INDEX_TIP, MIDDLE_BASE, MIDDLE_TIP, RING_TIP = 0, 4, 8, 9, 12, 16
+WRIST, THUMB_TIP, INDEX_BASE, INDEX_TIP, MIDDLE_BASE, MIDDLE_TIP, RING_TIP, PINKY_TIP = 0, 4, 5, 8, 9, 12, 16, 20
 
 # PyAutoGUI sleeps 0.1s after every call by default, which stalls the video loop
 pyautogui.PAUSE = 0
@@ -87,6 +90,11 @@ def move_cursor(index_coords, plocx, plocy, screen_width, screen_height):
     pyautogui.moveTo(clocx, clocy)
     return clocx, clocy
 
+def is_curled(coords, tip):
+    """Whether a finger is folded into the palm, whichever way the hand is turned."""
+    knuckle = tip - 3
+    return math.dist(coords[tip], coords[WRIST]) < math.dist(coords[knuckle], coords[WRIST]) * CURLED
+
 def find_pinched_finger(coords, current):
     """Return the fingertip id the thumb is pinching, or None.
 
@@ -103,8 +111,10 @@ def find_pinched_finger(coords, current):
     # Keep the current pinch until it is released, even if another finger gets close
     if current is not None and gap(current) < PINCH_END:
         return current
-    nearest = min((INDEX_TIP, MIDDLE_TIP, RING_TIP), key=gap)
-    return nearest if gap(nearest) < PINCH_START else None
+    # A thumb resting on folded fingers is not a pinch
+    fingers = [tip for tip in (INDEX_TIP, MIDDLE_TIP, RING_TIP) if not is_curled(coords, tip)]
+    nearest = min(fingers, key=gap, default=None)
+    return nearest if nearest is not None and gap(nearest) < PINCH_START else None
 
 class GestureController:
     """Turns pinches into mouse actions, acting once when a pinch starts or ends."""
@@ -114,9 +124,9 @@ class GestureController:
         self.last_click_time = None
         self.missed_detections = 0
 
-    def update(self, frame_coords, screen_coords):
+    def update(self, coords):
         self.missed_detections = 0
-        pinched = find_pinched_finger(frame_coords, self.pinched)
+        pinched = find_pinched_finger(coords, self.pinched)
         if pinched != self.pinched:
             self.release()
             self.pinched = pinched
@@ -128,7 +138,7 @@ class GestureController:
                 pyautogui.mouseDown()
 
         if self.pinched is None:
-            scroll(screen_coords)
+            scroll(coords)
 
     def left_click(self):
         now = time.monotonic()
@@ -152,15 +162,16 @@ class GestureController:
         self.pinched = None
 
 def scroll(coords):
-    extended_fingers = [id for id in [8, 12, 16, 20] if coords[id][1] < coords[id - 2][1]]
+    palm_length = math.dist(coords[WRIST], coords[MIDDLE_BASE])
+    thumb_out = math.dist(coords[THUMB_TIP], coords[INDEX_BASE]) > palm_length * THUMB_OUT
+    fist = all(is_curled(coords, tip) for tip in (INDEX_TIP, MIDDLE_TIP, RING_TIP, PINKY_TIP))
 
-    if len(extended_fingers) == 0:  # Only thumb is extended
-        thumb_tip_y = coords[THUMB_TIP][1]
-        wrist_y = coords[WRIST][1]
+    if fist and thumb_out:  # Only thumb is extended
+        thumb_height = coords[WRIST][1] - coords[THUMB_TIP][1]
 
-        if thumb_tip_y < wrist_y - 40:  # Thumbs up gesture
+        if thumb_height > palm_length * SCROLL_THUMB_OFFSET:  # Thumbs up gesture
             pyautogui.scroll(SCROLL_AMOUNT)
-        elif thumb_tip_y > wrist_y + 40:  # Thumbs down gesture
+        elif thumb_height < -palm_length * SCROLL_THUMB_OFFSET:  # Thumbs down gesture
             pyautogui.scroll(-SCROLL_AMOUNT)
 
 def add_user_instructions(frame):
@@ -205,7 +216,7 @@ def main():
                     coords = get_landmark_coordinates(landmarks, frame_width, frame_height)
                     mapped_coords = map_to_screen(coords, screen_width, screen_height, frame_width, frame_height)
                     plocx, plocy = move_cursor(mapped_coords[INDEX_TIP], plocx, plocy, screen_width, screen_height)
-                    gestures.update(coords, mapped_coords)
+                    gestures.update(coords)
                 else:
                     gestures.hand_missing()
 
