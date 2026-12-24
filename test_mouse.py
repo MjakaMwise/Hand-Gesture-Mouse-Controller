@@ -6,6 +6,8 @@ import types
 import unittest
 from unittest import mock
 
+import numpy as np
+
 HANDS = pathlib.Path(__file__).parent / "rust" / "tests" / "data" / "hands.txt"
 PEOPLE = range(1, 11)
 SCREEN = (1920, 1080)
@@ -238,6 +240,16 @@ class ScrollTest(GestureTest):
             with mock.patch.object(sys, "platform", platform):
                 self.assertLessEqual(importlib.reload(mouse).SCROLL_AMOUNT, most)
         importlib.reload(mouse)
+
+
+class WindowTest(unittest.TestCase):
+    def test_instructions_fit_in_the_picture(self):
+        for width, height in ((320, 240), (640, 480), (1280, 720)):
+            frame = np.zeros((height, width, 3), np.uint8)
+            mouse.add_user_instructions(frame)
+            written = np.argwhere(frame.any(axis=2))
+            self.assertLess(written[:, 1].max(), width - 5, width)
+            self.assertLess(written[:, 0].max(), height * 0.6, height)
 
 
 if __name__ == "__main__":

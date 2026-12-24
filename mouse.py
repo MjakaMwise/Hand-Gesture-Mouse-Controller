@@ -7,6 +7,8 @@ import cv2
 import mediapipe as mp
 import pyautogui
 
+WINDOW = 'Virtual Mouse'
+
 # Constants for drawing
 CIRCLE_RADIUS = 5
 CIRCLE_COLOR = (0, 235, 0)  # Green
@@ -227,12 +229,16 @@ def add_user_instructions(frame):
         "2. Left Click: Bring Thumb close to Index Finger",
         "3. Right Click: Bring Thumb close to Middle Finger",
         "4. Drag: Hold Thumb close to Ring Finger",
-        "5. Scroll: Thumbs Up to Scroll Up, Thumbs Down to Scroll Down"
+        "5. Scroll: Thumbs Up or Thumbs Down",
+        "Keep the other fingers up while you pinch"
     ]
-    y0, dy = 20, 30
+    # Shrink the text when the camera picture is too narrow for the longest line
+    longest = max(cv2.getTextSize(line, cv2.FONT_HERSHEY_SIMPLEX, 1, 2)[0][0] for line in instructions)
+    scale = min(0.7, (frame.shape[1] - 20) / longest)
+    y0, dy = 20, 30 * scale / 0.7
     for i, line in enumerate(instructions):
-        y = y0 + i * dy
-        cv2.putText(frame, line, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2, cv2.LINE_AA)
+        y = int(y0 + i * dy)
+        cv2.putText(frame, line, (10, y), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 255, 0), 2, cv2.LINE_AA)
 
 def main():
     cap = init_webcam()
@@ -241,6 +247,7 @@ def main():
     screen_width, screen_height = pyautogui.size()
     gestures = GestureController(pyautogui.position(), (screen_width, screen_height))
     frame_count = 0
+    window_was_open = False
 
     try:
         while True:
@@ -265,12 +272,16 @@ def main():
                     gestures.hand_missing()
 
                 add_user_instructions(frame)
-                cv2.imshow('Virtual Mouse', frame)
+                cv2.imshow(WINDOW, frame)
 
             frame_count += 1
 
             if cv2.waitKey(1) & 0xFF == 27:  # Press 'Esc' to exit
                 break
+            window_is_open = cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) >= 1
+            if window_was_open and not window_is_open:  # The window was closed with the mouse
+                break
+            window_was_open = window_is_open
     finally:
         # Never exit with the button held, even if the fail-safe stopped the program
         pyautogui.FAILSAFE = False
