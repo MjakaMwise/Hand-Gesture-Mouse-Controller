@@ -8,6 +8,7 @@ from unittest import mock
 
 HANDS = pathlib.Path(__file__).parent / "rust" / "tests" / "data" / "hands.txt"
 PEOPLE = range(1, 11)
+SCREEN = (1920, 1080)
 
 
 class FakeMouse(types.ModuleType):
@@ -48,13 +49,13 @@ class GestureTest(unittest.TestCase):
         clock = mock.patch.object(mouse.time, "monotonic", lambda: self.now)
         clock.start()
         self.addCleanup(clock.stop)
-        self.gestures = mouse.GestureController()
+        self.gestures = mouse.GestureController((0, 0), SCREEN)
 
     def show(self, coords, seconds=0.1):
         """Show a hand to the program for some time, ten pictures a second."""
         for _ in range(max(1, round(seconds * 10))):
             self.now += 0.1
-            self.gestures.update(coords)
+            self.gestures.update(coords, mouse.map_to_screen(coords, *SCREEN, 640, 480)[mouse.INDEX_TIP])
 
     def change(self, start, end, seconds, delays=(0, 0, 0, 0, 0)):
         """Move a hand from one shape to another. delays: seconds that each finger, thumb first, starts later."""
@@ -131,6 +132,78 @@ class PinchTest(GestureTest):
         for _ in range(5):
             self.gestures.hand_missing()
         self.assertEqual(self.buttons(), ["mouseDown", "mouseUp"])
+
+
+class CursorTest(GestureTest):
+    def places(self, action):
+        """Where the cursor was when this action was sent."""
+        places, cursor = [], None
+        for name, args, _ in fake_mouse.actions:
+            if name in ("moveTo", "dragTo"):
+                cursor = args
+            elif name == action:
+                places.append(cursor)
+        return places
+
+    def assertNear(self, place, other, message=None):
+        self.assertLess(mouse.math.dist(place, other), 40, message)
+
+    def test_a_click_lands_where_the_finger_pointed_before_the_pinch(self):
+        for person in PEOPLE:
+            for seconds in (0.2, 0.4, 0.6):
+                self.setUp()
+                self.show(REAL_HANDS["open", person], 1)
+                aim = self.gestures.cursor
+                self.change(REAL_HANDS["open", person], REAL_HANDS["index_pinch", person], seconds)
+                self.show(REAL_HANDS["index_pinch", person], 0.3)
+                self.assertNear(self.places("click")[0], aim, (person, seconds))
+
+    def test_both_clicks_of_a_double_click_land_in_one_place(self):
+        hand, pinch = REAL_HANDS["open", 1], REAL_HANDS["index_pinch", 1]
+        self.show(hand, 1)
+        for start, end in ((hand, pinch), (pinch, hand), (hand, pinch)):
+            self.change(start, end, 0.1)
+        self.assertEqual(self.places("click"), self.places("doubleClick"))
+
+    def test_a_drag_starts_and_ends_where_the_finger_pointed(self):
+        hand, pinch = REAL_HANDS["open", 1], REAL_HANDS["ring_pinch", 1]
+        moved = {i: (x + 100, y) for i, (x, y) in pinch.items()}
+        self.show(hand, 1)
+        start = self.gestures.cursor
+        self.change(hand, pinch, 0.4)
+        self.change(pinch, moved, 0.5)
+        self.show(moved, 1)
+        end = self.gestures.cursor
+        self.change(moved, hand, 0.4)
+        self.assertNear(self.places("mouseDown")[0], start)
+        self.assertNear(self.places("mouseUp")[0], end)
+        self.assertNear(end, (start[0] + 300, start[1]))
+
+    def test_moves_with_the_button_held_are_drags(self):
+        self.show(REAL_HANDS["open", 1], 0.5)
+        self.show(REAL_HANDS["ring_pinch", 1], 0.5)
+        self.show(REAL_HANDS["open", 1], 0.5)
+        names = [name for name, _, _ in fake_mouse.actions]
+        held = fake_mouse.actions[names.index("mouseDown") + 1:names.index("mouseUp")]
+        self.assertTrue(held)
+        for name, _, options in held:
+            self.assertEqual((name, options), ("dragTo", {"button": "left", "mouseDownUp": False}))
+        self.assertNotIn("dragTo", names[:names.index("mouseDown")] + names[names.index("mouseUp"):])
+
+    def test_the_bottom_of_the_screen_can_be_reached_with_the_hand_in_the_picture(self):
+        for person in PEOPLE:
+            # About 60 cm from the camera, with the wrist at the lower edge of the picture
+            hand = {i: (x * 0.6, y * 0.6) for i, (x, y) in REAL_HANDS["point", person].items()}
+            down = 480 - hand[mouse.WRIST][1]
+            self.show({i: (round(x), round(y + down)) for i, (x, y) in hand.items()}, 2)
+            self.assertGreater(self.gestures.cursor[1], 1000, person)
+
+    def test_the_cursor_stays_out_of_the_corners(self):
+        # PyAutoGUI stops the program when the cursor is in a corner
+        for corner in ((-50, -50), (700, 700)):
+            self.show({i: corner for i in range(21)}, 3)
+            x, y = self.gestures.cursor
+            self.assertTrue(0 < x < 1919 and 0 < y < 1079, (x, y))
 
 
 class ScrollTest(GestureTest):
