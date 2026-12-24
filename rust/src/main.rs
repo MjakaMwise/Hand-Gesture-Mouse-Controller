@@ -16,6 +16,7 @@ Hand Mouse
   Right click   pinch thumb and middle finger
   Drag          hold thumb and ring finger together
   Scroll        make a fist with your thumb up or down
+Keep the other fingers up while you pinch.
 Press Esc in the preview window to quit.";
 
 const BONES: [(usize, usize); 21] = [
