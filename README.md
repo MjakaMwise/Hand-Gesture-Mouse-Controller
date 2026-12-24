@@ -3,6 +3,8 @@
 ## Description
 Hand-Gesture-Controlled Mouse allows you to control your computer's mouse using hand gestures tracked by your webcam. It uses real-time hand tracking to move the cursor, click, drag, right-click, and scroll based on gestures.
 
+A Rust version is in [`rust/`](rust/README.md). It does not need Python.
+
 ## Features
 - Move the cursor using the index finger.
 - Left click by bringing the thumb close to the index finger.

@@ -1,0 +1,22 @@
+[package]
+name = "hand-mouse"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.94"
+description = "Control the mouse with hand gestures seen by a webcam"
+license = "GPL-3.0-only"
+
+[dependencies]
+anyhow = "1"
+enigo = { version = "0.6", default-features = false, features = ["x11rb"] }
+minifb = { version = "0.29", default-features = false, features = ["x11"] }
+nokhwa = { version = "0.10", features = ["input-native"] }
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+# Inference is unusably slow without optimisation, so optimise dependencies in dev builds too
+[profile.dev.package."*"]
+opt-level = 3
