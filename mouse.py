@@ -1,7 +1,9 @@
+import math
+import time
+
 import cv2
 import mediapipe as mp
 import pyautogui
-import time
 
 # Constants for drawing
 CIRCLE_RADIUS = 5
@@ -9,8 +11,21 @@ CIRCLE_COLOR = (0, 235, 0)  # Green
 CIRCLE_THICKNESS = -1  # Filled circle
 LINE_COLOR = (0, 255, 0)  # Green
 LINE_THICKNESS = 2
-SCALING_FACTOR = 5.0  # Factor to amplify the cursor movement
-SMOOTHING_ALPHA = 0.2  # Exponential smoothing factor
+
+# Tuning
+SMOOTHING_ALPHA = 0.5  # 0-1: lower is steadier but slower to follow, 1 disables smoothing
+PROCESS_EVERY_N_FRAMES = 3
+PINCH_START = 0.25  # Fingertip gap that starts a pinch, as a fraction of palm length
+PINCH_END = 0.35  # Larger gap that ends it, so a pinch does not flicker on and off
+DOUBLE_CLICK_SECONDS = 0.5  # Max time between two pinches for a double click
+MAX_MISSED_DETECTIONS = 3  # Detections without a hand before a drag is released
+SCROLL_AMOUNT = 100  # Increase this value to scroll faster
+
+# MediaPipe hand landmark ids
+WRIST, THUMB_TIP, INDEX_TIP, MIDDLE_BASE, MIDDLE_TIP, RING_TIP = 0, 4, 8, 9, 12, 16
+
+# PyAutoGUI sleeps 0.1s after every call by default, which stalls the video loop
+pyautogui.PAUSE = 0
 
 def init_webcam():
     cap = cv2.VideoCapture(0)
@@ -58,65 +73,95 @@ def map_to_screen(coords, screen_width, screen_height, frame_width, frame_height
         mapped_coords[id] = (mapped_x, mapped_y)
     return mapped_coords
 
-def move_cursor(index_coords, plocx, plocy, smoothening):
+def move_cursor(index_coords, plocx, plocy, screen_width, screen_height):
     index_x, index_y = index_coords
 
-    # Exponential smoothing for smoother movement
-    clocx = (1 - SMOOTHING_ALPHA) * plocx + SMOOTHING_ALPHA * index_x
-    clocy = (1 - SMOOTHING_ALPHA) * plocy + SMOOTHING_ALPHA * index_y
+    # Exponential smoothing for steadier movement
+    clocx = plocx + SMOOTHING_ALPHA * (index_x - plocx)
+    clocy = plocy + SMOOTHING_ALPHA * (index_y - plocy)
 
-    # Apply scaling factor for more sensitive movement
-    clocx = plocx + (clocx - plocx) * SCALING_FACTOR
-    clocy = plocy + (clocy - plocy) * SCALING_FACTOR
+    # Stay off the screen edge: PyAutoGUI's fail-safe raises an error in the corner
+    clocx = min(max(clocx, 1), screen_width - 2)
+    clocy = min(max(clocy, 1), screen_height - 2)
 
     pyautogui.moveTo(clocx, clocy)
     return clocx, clocy
 
-def detect_gestures(coords, thumb_coords, click_time, click_threshold, single_click_flag, left_dragging):
-    thumb_x, thumb_y = thumb_coords
+def find_pinched_finger(coords, current):
+    """Return the fingertip id the thumb is pinching, or None.
 
-    # Left click
-    if abs(coords[8][1] - thumb_y) < 70:
-        current_time = time.time()
-        if current_time - click_time < click_threshold:
+    coords are camera pixels; distances are relative to palm length so the
+    result does not depend on how far the hand is from the camera.
+    """
+    palm_length = math.dist(coords[WRIST], coords[MIDDLE_BASE])
+    if palm_length == 0:
+        return None
+
+    def gap(finger):
+        return math.dist(coords[THUMB_TIP], coords[finger]) / palm_length
+
+    # Keep the current pinch until it is released, even if another finger gets close
+    if current is not None and gap(current) < PINCH_END:
+        return current
+    nearest = min((INDEX_TIP, MIDDLE_TIP, RING_TIP), key=gap)
+    return nearest if gap(nearest) < PINCH_START else None
+
+class GestureController:
+    """Turns pinches into mouse actions, acting once when a pinch starts or ends."""
+
+    def __init__(self):
+        self.pinched = None
+        self.last_click_time = None
+        self.missed_detections = 0
+
+    def update(self, frame_coords, screen_coords):
+        self.missed_detections = 0
+        pinched = find_pinched_finger(frame_coords, self.pinched)
+        if pinched != self.pinched:
+            self.release()
+            self.pinched = pinched
+            if pinched == INDEX_TIP:
+                self.left_click()
+            elif pinched == MIDDLE_TIP:
+                pyautogui.rightClick()
+            elif pinched == RING_TIP:
+                pyautogui.mouseDown()
+
+        if self.pinched is None:
+            scroll(screen_coords)
+
+    def left_click(self):
+        now = time.monotonic()
+        if self.last_click_time is not None and now - self.last_click_time < DOUBLE_CLICK_SECONDS:
             pyautogui.doubleClick()
-            click_time = 0
+            self.last_click_time = None
         else:
-            if not single_click_flag:
-                pyautogui.click()
-                single_click_flag = True
-            click_time = current_time
-    else:
-        single_click_flag = False
+            pyautogui.click()
+            self.last_click_time = now
 
-    # Drag
-    if abs(coords[16][1] - thumb_y) < 70:
-        if not left_dragging:
-            pyautogui.mouseDown()
-            left_dragging = True
-    else:
-        if left_dragging:
+    def hand_missing(self):
+        # Tolerate brief tracking dropouts so they do not interrupt a drag
+        self.missed_detections += 1
+        if self.missed_detections >= MAX_MISSED_DETECTIONS:
+            self.release()
+
+    def release(self):
+        """End the current pinch, letting go of the mouse button if dragging."""
+        if self.pinched == RING_TIP:
             pyautogui.mouseUp()
-            left_dragging = False
+        self.pinched = None
 
-    # Right click
-    if abs(coords[12][1] - thumb_y) < 70:
-        pyautogui.rightClick()
-        pyautogui.sleep(1)
-
-    # Scroll
+def scroll(coords):
     extended_fingers = [id for id in [8, 12, 16, 20] if coords[id][1] < coords[id - 2][1]]
 
     if len(extended_fingers) == 0:  # Only thumb is extended
-        thumb_tip_y = coords[4][1]
-        wrist_y = coords[0][1]
+        thumb_tip_y = coords[THUMB_TIP][1]
+        wrist_y = coords[WRIST][1]
 
         if thumb_tip_y < wrist_y - 40:  # Thumbs up gesture
-            pyautogui.scroll(200)  # Increase this value to scroll faster
+            pyautogui.scroll(SCROLL_AMOUNT)
         elif thumb_tip_y > wrist_y + 40:  # Thumbs down gesture
-            pyautogui.scroll(-200)  # Increase this value to scroll faster
-
-    return click_time, single_click_flag, left_dragging
+            pyautogui.scroll(-SCROLL_AMOUNT)
 
 def add_user_instructions(frame):
     instructions = [
@@ -137,47 +182,46 @@ def main():
     hand_detector = mp.solutions.hands.Hands(max_num_hands=1)  # Track only one hand
     drawing_utils = mp.solutions.drawing_utils
     screen_width, screen_height = pyautogui.size()
-    smoothening = 7
-    plocx, plocy = 0, 0
-    click_time = 0
-    click_threshold = 0.3
-    single_click_flag = False
-    left_dragging = False
+    plocx, plocy = pyautogui.position()
+    gestures = GestureController()
     frame_count = 0
 
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            print("Error: Failed to capture image.")
-            break
+    try:
+        while True:
+            ret, frame = cap.read()
+            if not ret:
+                print("Error: Failed to capture image.")
+                break
 
-        if frame_count % 3 == 0:  # Process every 3rd frame
-            frame, rgb_frame = process_frame(frame)
-            frame_height, frame_width, _ = frame.shape
-            output = hand_detector.process(rgb_frame)
-            hands = output.multi_hand_landmarks
+            # Only show processed frames; raw ones are not mirrored and would flicker
+            if frame_count % PROCESS_EVERY_N_FRAMES == 0:
+                frame, rgb_frame = process_frame(frame)
+                frame_height, frame_width, _ = frame.shape
+                output = hand_detector.process(rgb_frame)
+                hands = output.multi_hand_landmarks
 
-            if hands:
-                landmarks = draw_landmarks(frame, hands, drawing_utils)
-                coords = get_landmark_coordinates(landmarks, frame_width, frame_height)
-                mapped_coords = map_to_screen(coords, screen_width, screen_height, frame_width, frame_height)
-                clocx, clocy = move_cursor(mapped_coords[8], plocx, plocy, smoothening)
-                plocx, plocy = clocx, clocy
+                if hands:
+                    landmarks = draw_landmarks(frame, hands, drawing_utils)
+                    coords = get_landmark_coordinates(landmarks, frame_width, frame_height)
+                    mapped_coords = map_to_screen(coords, screen_width, screen_height, frame_width, frame_height)
+                    plocx, plocy = move_cursor(mapped_coords[INDEX_TIP], plocx, plocy, screen_width, screen_height)
+                    gestures.update(coords, mapped_coords)
+                else:
+                    gestures.hand_missing()
 
-                click_time, single_click_flag, left_dragging = detect_gestures(
-                    mapped_coords, mapped_coords[4], click_time, click_threshold, single_click_flag, left_dragging
-                )
+                add_user_instructions(frame)
+                cv2.imshow('Virtual Mouse', frame)
 
-            add_user_instructions(frame)
+            frame_count += 1
 
-        cv2.imshow('Virtual Mouse', frame)
-        frame_count += 1
-
-        if cv2.waitKey(1) & 0xFF == 27:  # Press 'Esc' to exit
-            break
-
-    cap.release()
-    cv2.destroyAllWindows()
+            if cv2.waitKey(1) & 0xFF == 27:  # Press 'Esc' to exit
+                break
+    finally:
+        # Never exit with the button held, even if the fail-safe stopped the program
+        pyautogui.FAILSAFE = False
+        gestures.release()
+        cap.release()
+        cv2.destroyAllWindows()
 
 if __name__ == "__main__":
     main()
