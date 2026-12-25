@@ -91,6 +91,19 @@ class PinchTest(GestureTest):
         self.assertGreaterEqual(self.hands_that_do("middle_pinch", "rightClick"), 9)
         self.assertGreaterEqual(self.hands_that_do("ring_pinch", "mouseDown"), 8)
 
+    def test_a_held_pinch_may_loosen_a_little(self):
+        for shape, tip in (("index_pinch", mouse.INDEX_TIP), ("middle_pinch", mouse.MIDDLE_TIP), ("ring_pinch", mouse.RING_TIP)):
+            for person in PEOPLE:
+                opened, pinched = REAL_HANDS["open", person], REAL_HANDS[shape, person]
+                loose, share = pinched, 0
+                while mouse.thumb_gap(loose, tip) < 0.3:
+                    share += 0.01
+                    loose = {i: tuple(round(a + (b - a) * share) for a, b in zip(pinched[i], opened[i])) for i in pinched}
+                self.setUp()
+                for coords in (opened, pinched, loose, pinched, loose, pinched):
+                    self.show(coords, 0.5)
+                self.assertLessEqual(len(self.buttons()), 1, (shape, person))
+
     def test_other_hand_shapes_do_nothing(self):
         for shape in ("open", "point", "two_fingers", "fist", "thumb_beside_fist"):
             for person in PEOPLE:

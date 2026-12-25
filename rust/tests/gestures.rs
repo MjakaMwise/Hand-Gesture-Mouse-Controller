@@ -123,6 +123,31 @@ fn real_pinches_act_once() {
 }
 
 #[test]
+fn a_held_pinch_may_loosen_a_little() {
+    let gap = |hand: &Landmarks, a: usize, b: usize| (hand[a].0 - hand[b].0).hypot(hand[a].1 - hand[b].1);
+    for (shape, tip) in [("index_pinch", INDEX_TIP), ("middle_pinch", 12), ("ring_pinch", 16)] {
+        for person in PEOPLE {
+            let (open, pinched) = (real_hand("open", person), real_hand(shape, person));
+            let mut loose = pinched;
+            let mut share = 0.0;
+            while gap(&loose, 4, tip) < 0.3 * gap(&loose, 0, 9) {
+                share += 0.01;
+                for (i, point) in loose.iter_mut().enumerate() {
+                    point.0 = pinched[i].0 + (open[i].0 - pinched[i].0) * share;
+                    point.1 = pinched[i].1 + (open[i].1 - pinched[i].1) * share;
+                }
+            }
+            let log = RefCell::default();
+            let mut session = Session::new(&log);
+            for hand in [&open, &pinched, &loose, &pinched, &loose, &pinched] {
+                session.show(hand, 0.5);
+            }
+            assert!(session.actions().len() <= 1, "{shape} of person {person}: {:?}", session.actions());
+        }
+    }
+}
+
+#[test]
 fn other_hand_shapes_do_nothing() {
     for shape in ["open", "point", "two_fingers", "fist", "thumb_beside_fist"] {
         for person in PEOPLE {
