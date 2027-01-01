@@ -15,7 +15,8 @@ To use another camera, add its number, e.g. `cargo run --release -- 1`.
 Press `Esc` in the preview window to quit.
 
 On macOS, allow Camera and Accessibility access when asked. On Linux, mouse control
-uses X11, so it may not work under Wayland.
+uses X11. It also works under Wayland through XWayland (tested on Ubuntu 26.04 with
+GNOME 50). If the desktop asks to allow remote control, accept it.
 
 ## Gestures
 
