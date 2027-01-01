@@ -15,7 +15,8 @@ To use another camera, add its number, e.g. `cargo run --release -- 1`.
 Press `Esc` in the preview window to quit.
 
 On macOS, allow Camera and Accessibility access when asked. On Linux, mouse control
-uses X11, so it may not work under Wayland.
+uses X11. It also works under Wayland through XWayland (tested on Ubuntu 26.04 with
+GNOME 50). If the desktop asks to allow remote control, accept it.
 
 ## Gestures
 
@@ -28,6 +29,10 @@ uses X11, so it may not work under Wayland.
 | Drag | Hold thumb and ring finger together |
 | Scroll | Make a fist with your thumb up or down |
 
+Keep the other fingers up while you pinch. When all fingers bend, the program takes it
+for a closing hand and does not click. A click lands where the cursor was before you
+started to pinch.
+
 Sensitivity settings are at the top of `src/gestures.rs`.
 
 ## Code
@@ -36,4 +41,9 @@ Sensitivity settings are at the top of `src/gestures.rs`.
 - `src/gestures.rs` turns landmarks into mouse actions
 - `src/main.rs` connects the camera, mouse and preview window
 
-Run the tests with `cargo test`.
+Run the tests with `cargo test`. They need no camera and do not touch your mouse.
+
+## Credits
+
+This version follows `mouse.py` of this repository, which started from another project.
+See [NOTICE.md](../NOTICE.md).
